@@ -423,19 +423,20 @@ impl TranslationEngine {
 
         let events = try_stream! {
             while let Some(item) = chunks.next().await {
-                // Responses clients require a terminal failure event even when
-                // the transport or decoder ends the stream with an error.
-                let event = match item {
-                    Ok(event) => event,
-                    Err(error) if target_format.as_str() == crate::WireFormat::OpenAiResponses.as_str() => {
-                        LlmResponseStreamEvent::new(vec![LlmResponseChunk::StreamError {
+                let (mut encoded, client_error) = match item {
+                    Ok(event) => (
+                        encode_response_stream_event(&mut state, codec.as_ref(), &target_format, event),
+                        None,
+                    ),
+                    Err(error) => {
+                        // Let the codec flush pending content before propagating the
+                        // original transport error, without emitting success events.
+                        let encoded = codec.encode_event(&mut state, LlmResponseChunk::StreamError {
                             message: error.to_string(),
-                        }])
+                        });
+                        (encoded, Some(error))
                     }
-                    Err(error) => Err(LlmStreamError::Client(error))?,
                 };
-                let mut encoded =
-                    encode_response_stream_event(&mut state, codec.as_ref(), &target_format, event);
                 for value in &mut encoded {
                     if let Some(model) = served_model_for_events.as_deref() {
                         codec.stamp_streamed_response_model(value, model);
@@ -458,6 +459,10 @@ impl TranslationEngine {
                 let terminal = encoded.pop();
                 for value in encoded {
                     yield value;
+                }
+                // The codec's final error frame is replaced by the typed client error.
+                if let Some(error) = client_error {
+                    Err(LlmStreamError::Client(error))?;
                 }
                 match (state.errored, terminal) {
                     (false, Some(value)) => yield value,
@@ -530,8 +535,17 @@ impl TranslationEngine {
         let mut saw_error = false;
         let stream = Box::pin(try_stream! {
             futures::pin_mut!(lines);
+            let mut first_line = true;
             while let Some(line) = lines.next().await {
                 let line = line.map_err(llm_client_error_from_io)?;
+                // SSE permits one optional BOM at the start of the stream.
+                // https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream
+                let line = if first_line {
+                    first_line = false;
+                    line.strip_prefix(sse::UTF8_BOM).unwrap_or(&line)
+                } else {
+                    &line
+                };
                 // A blank line (allowing a bare CR for CRLF streams) ends the frame.
                 if line.trim_end().is_empty() {
                     let parsed = sse::parse_json_sse_frame(&frame, marker)
@@ -570,7 +584,7 @@ impl TranslationEngine {
                         }
                     }
                 } else {
-                    frame.push_str(&line);
+                    frame.push_str(line);
                     frame.push('\n');
                 }
             }
