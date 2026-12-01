@@ -32,9 +32,9 @@ impl UserDataLocations {
     }
 
     pub fn current() -> Result<Self> {
-        let test_executable = std::env::current_exe().ok().is_some_and(|path| {
-            path.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("deps"))
-        });
+        let test_executable = std::env::current_exe()
+            .ok()
+            .is_some_and(|path| is_cargo_test_executable(&path));
         if cfg!(test) || test_executable {
             return Ok(Self::test_locations());
         }
@@ -149,6 +149,39 @@ impl UserDataLocations {
     }
 }
 
+fn is_cargo_test_executable(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if parent.file_name() == Some(std::ffi::OsStr::new("deps")) {
+        return true;
+    }
+    // Cargo 1.100+ places test binaries in `build/<pkg>/<hash>/out/<name>-<hash>`.
+    if parent.file_name() != Some(std::ffi::OsStr::new("out")) {
+        return false;
+    }
+    let Some(hash_dir) = parent.parent() else {
+        return false;
+    };
+    let Some(hash) = hash_dir.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    if hash.len() < 8 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return false;
+    }
+    let is_under_build = hash_dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        == Some(std::ffi::OsStr::new("build"));
+    if !is_under_build {
+        return false;
+    }
+    path.file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|stem| stem.ends_with(&format!("-{hash}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +213,27 @@ mod tests {
                 .to_string_lossy()
                 .contains(&format!("SwitchyardDesktopTests-{}", std::process::id()))
         );
+    }
+
+    #[test]
+    fn detects_classic_and_unit_build_dir_cargo_test_executables() {
+        for path in [
+            "target/debug/deps/user_data_locations-cad29ceac5abf9d2",
+            "target/debug/deps/user_data_locations-cad29ceac5abf9d2.exe",
+            "target/debug/build/switchyard-desktop-core/cad29ceac5abf9d2/out/user_data_locations-cad29ceac5abf9d2",
+            "target/debug/build/switchyard-desktop-core/cad29ceac5abf9d2/out/user_data_locations-cad29ceac5abf9d2.exe",
+        ] {
+            assert!(is_cargo_test_executable(Path::new(path)), "{path}");
+        }
+        for path in [
+            "target/debug/switchyard-desktop-shell",
+            "target/release/switchyard-desktop-shell",
+            "/Applications/Switchyard Desktop.app/Contents/MacOS/switchyard-desktop-shell",
+            "C:/Program Files/Switchyard Desktop/switchyard-desktop-shell.exe",
+            "target/debug/build/switchyard-desktop-core/cad29ceac5abf9d2/out/switchyard-desktop-shell",
+        ] {
+            assert!(!is_cargo_test_executable(Path::new(path)), "{path}");
+        }
     }
 
     #[test]
