@@ -240,7 +240,7 @@ Normal exit stops owned services. Service stderr is not persisted to avoid
 accidental secret capture. Windows process-tree containment is implemented with
 Job Objects, but a GNU cross-target check is not a Windows application test.
 
-Installer generation is disabled in `src-tauri/tauri.conf.json` (`bundle.active = false`). The snapshot is dirty/development-only:
-never publish it. Releases must preserve --verify --release --check-published,
+Installer generation is disabled in `src-tauri/tauri.conf.json` (`bundle.active = false`).
+Releases must pass --verify --release --check-published,
 trusted signing and dependency-license gates. Core changes belong in ../NVIDIA
 and must be imported with the snapshot tool; never edit vendor files here.

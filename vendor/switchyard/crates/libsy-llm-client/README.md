@@ -242,9 +242,10 @@ fn build_multi_format_client(
 
 - The `Backend` variant sets auth: OpenAI formats send `Authorization: Bearer <key>`;
   Anthropic sends `x-api-key: <key>` plus `anthropic-version`.
-- By default, only `x-request-id` and `x-litellm-session-id` from
-  `request.metadata.http_headers` are forwarded. LiteLLM uses `x-litellm-session-id`
-  to keep a conversation on one prompt cache.
+- By default, the client forwards caller-supplied `x-request-id`, `x-session-id`,
+  and `x-litellm-session-id` from `request.metadata.http_headers` unless the caller
+  marks them as connection-specific. LiteLLM uses `x-litellm-session-id` to keep a
+  conversation on one prompt cache.
   With `forward_auth`, application headers are forwarded, while connection, destination,
   body, and the selected provider's owned headers are removed or rebuilt.
 - For a LiteLLM backend, `forward_codex_session_id = true` also copies an
@@ -335,7 +336,7 @@ after a stream has started does not count another attempt.
 | `Timeout { source }` | request or response body read exceeded its timeout |
 | `Transport { source }` | connection failure, including a connect timeout, or another transport failure |
 | `ContextWindowExceeded { model, message }` | upstream 400 detected as a context overflow (checked before `UpstreamHttp`, so callers can evict-and-retry) |
-| `UpstreamHttp { status, body }` | any other non-2xx upstream response |
+| `UpstreamHttp { status, body, headers }` | any other non-2xx upstream response |
 | `InvalidResponse { source }` | the upstream response could not be decoded |
 | `Other(source)` | a client-specific failure outside the shared categories |
 
